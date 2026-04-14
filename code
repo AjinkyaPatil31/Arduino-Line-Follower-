@@ -1,0 +1,153 @@
+// === ESP32 WHITE LINE FOLLOWER (BLACK=1, WHITE=0) ===
+const int freq = 1000;      
+const int resolution = 8;   
+const int chanA = 0;
+const int chanB = 1;
+
+// IR Sensors (L2 L1 C R1 R2)
+const int S_L2 = 32; 
+const int S_L1 = 33; 
+const int S_C  = 25; 
+const int S_R1 = 26; 
+const int S_R2 = 27; 
+
+// L298N Motor Driver
+const int ENA = 13;   const int IN1 = 14;   const int IN2 = 18;
+const int IN3 = 21;   const int IN4 = 4;    const int ENB = 23;
+
+unsigned long lastPrint = 0;
+int lastDirection = 0; // -1 = left, 1 = right
+
+void setup() {
+  Serial.begin(115200);
+
+  pinMode(S_L2, INPUT_PULLUP);
+  pinMode(S_L1, INPUT_PULLUP);
+  pinMode(S_C,  INPUT_PULLUP);
+  pinMode(S_R1, INPUT_PULLUP);
+  pinMode(S_R2, INPUT_PULLUP);
+
+  pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
+
+  ledcSetup(chanA, freq, resolution);
+  ledcSetup(chanB, freq, resolution);
+  ledcAttachPin(ENA, chanA);
+  ledcAttachPin(ENB, chanB);
+
+  stopMotors();
+}
+
+void loop() {
+
+  int L2 = digitalRead(S_L2);
+  int L1 = digitalRead(S_L1);
+  int C  = digitalRead(S_C);
+  int R1 = digitalRead(S_R1);
+  int R2 = digitalRead(S_R2);
+
+  // --- PRIORITY 1: STOP CONDITION ---
+  // If all sensors detect White, the robot stops (Finish line or off-track safety)
+  if (L2 == 0 && L1 == 0 && C == 0 && R1 == 0 && R2 == 0) {
+    stopMotors();
+  }
+
+  // --- PRIORITY 2: INTERSECTIONS / T-JUNCTIONS ---
+  // Detects a T-junction or Cross (Left and Right are White, Center is Black)
+  // Logic: Force a RIGHT TURN as requested
+  else if ((L2 == 0 || L1 == 0) && (C == 1) && (R1 == 0 || R2 == 0)) {
+    sharpRight(200); 
+    delay(350);      // Time to rotate clear of the junction
+    lastDirection = 1;
+  }
+  
+  // Detects a Solid 3-path Intersection (Left, Center, and Right all White)
+  else if (L2 == 0 && C == 0 && R2 == 0) {
+    sharpRight(200); 
+    delay(350);      // Rotate towards the right path
+    lastDirection = 1;
+  }
+
+  // --- PRIORITY 3: SHARP TURNS ---
+  // Check outer sensors first to catch sharp angles early
+  else if (L2 == 0) {
+    sharpLeft(170);
+    lastDirection = -1;
+  }
+  else if (R2 == 0) {
+    sharpRight(200);
+    lastDirection = 1;
+  }
+
+  // --- PRIORITY 4: STRAIGHT / SLIGHT CORRECTIONS ---
+  else if (C == 0) {
+    moveForward(180);
+  }
+  else if (L1 == 0) {
+    slightLeft(180);
+    lastDirection = -1;
+  }
+  else if (R1 == 0) {
+    slightRight(160);
+    lastDirection = 1;
+  }
+
+  // --- PRIORITY 5: LOST (All Black) ---
+  else {
+    searchLine();
+  }
+
+  delay(3); // Small stability delay
+}
+
+// ================= MOTOR CONTROL =================
+
+void moveForward(int speed) {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);
+  setSpeed(speed, speed);
+}
+
+void slightLeft(int speed) {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);
+  setSpeed(speed - 40, speed);
+}
+
+void slightRight(int speed) {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);
+  setSpeed(speed, speed - 40);
+}
+
+void sharpLeft(int speed) {
+  digitalWrite(IN1, LOW);  digitalWrite(IN2, HIGH);
+  digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);
+  setSpeed(speed, speed);
+}
+
+void sharpRight(int speed) {
+  digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW);  digitalWrite(IN4, HIGH);
+  setSpeed(speed, speed);
+}
+
+// Rotate in place to find white line again
+void searchLine() {
+  if (lastDirection == -1) {
+    sharpLeft(170);
+  } else {
+    sharpRight(170);
+  }
+}
+
+void setSpeed(int leftSpeed, int rightSpeed) {
+  ledcWrite(chanA, leftSpeed);
+  ledcWrite(chanB, rightSpeed);
+}
+
+void stopMotors() {
+  setSpeed(0, 0);
+  digitalWrite(IN1, LOW); digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW); digitalWrite(IN4, LOW);
+}
